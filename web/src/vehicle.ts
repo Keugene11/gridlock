@@ -16,9 +16,10 @@ export const SPECS: Record<Kind, Spec> = {
 };
 
 const glassMat = new THREE.MeshPhysicalMaterial({ color: 0x0b0f13, metalness: 0.2, roughness: 0.04, clearcoat: 1, envMapIntensity: 1.4 });
-const tireMat = new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.85 });
+const tireMat = new THREE.MeshStandardMaterial({ color: 0x161616, roughness: 0.92 });
 const rimMat = new THREE.MeshStandardMaterial({ color: 0xb8bcc0, roughness: 0.25, metalness: 1 });
 const trimMat = new THREE.MeshStandardMaterial({ color: 0x18191b, roughness: 0.55, metalness: 0.2 });
+const detailMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.35, metalness: 0.55 });
 const burnt = new THREE.MeshStandardMaterial({ color: 0x141210, roughness: 0.95, metalness: 0.25 });
 const burntGlass = new THREE.MeshStandardMaterial({ color: 0x050505, roughness: 0.6 });
 const burntTire = new THREE.MeshStandardMaterial({ color: 0x0a0a0a, roughness: 1 });
@@ -39,37 +40,128 @@ function extrude(pts: [number, number][], depth: number, bevel = 0.06) {
   return g;
 }
 
-const geoCache = new Map<string, any>();
-function bodyGeo(kind: Kind) {
-  if (geoCache.has(kind)) return geoCache.get(kind);
+/** Bend an extruded side profile into a car body: rounded corners in plan, tucked sills, tumblehome. */
+function shapeBody(g: THREE.BufferGeometry, h: number, W: number, f: (x: number, y: number, z: number) => number) {
+  const p = g.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    p.setZ(i, z * f(x, y, z));
+  }
+  g.computeVertexNormals();
+  void h; void W;
+  return g;
+}
+const sm = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+/** Bottom edge of the side profile with real wheel arches cut out. */
+function sill(h: number, y0: number, wx: number, R: number, frontLift = 0.12, rearLift = 0.05) {
+  const pts: [number, number][] = [[-h, y0 + rearLift], [-h + 0.15, y0]];
+  for (const cx of [-wx, wx]) {
+    pts.push([cx - R, y0]);
+    for (let k = 0; k <= 10; k++) { const a = Math.PI - (k / 10) * Math.PI; pts.push([cx + Math.cos(a) * R, y0 + 0.06 + Math.sin(a) * (R - 0.02)]); }
+    pts.push([cx + R, y0]);
+  }
+  pts.push([h - 0.2, y0], [h, y0 + frontLift]);
+  return pts;
+}
+
+type Geo = { paint: THREE.BufferGeometry; glass: THREE.BufferGeometry; detail: THREE.BufferGeometry; head: THREE.BufferGeometry; tail: THREE.BufferGeometry; tire: THREE.BufferGeometry; rim: THREE.BufferGeometry };
+const geoCache = new Map<string, Geo>();
+const vcol = (g: THREE.BufferGeometry, hex: number) => {
+  const c = new THREE.Color(hex), n = g.attributes.position.count, a = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) a.set([c.r, c.g, c.b], i * 3);
+  g.setAttribute("color", new THREE.BufferAttribute(a, 3));
+  return g.index ? g.toNonIndexed() : g;
+};
+const strip = (g: THREE.BufferGeometry) => { for (const k of Object.keys(g.attributes)) if (k !== "position" && k !== "normal" && k !== "color") g.deleteAttribute(k); return g; };
+
+function bodyGeo(kind: Kind): Geo {
+  const hit = geoCache.get(kind);
+  if (hit) return hit;
   const s = SPECS[kind];
   const h = s.L / 2, W = s.W;
-  let body: [number, number][], cabin: [number, number][], roof: [number, number][];
   const b = s.belt, r = s.roof, y0 = 0.28;
+  const wx = s.wb / 2, R = s.wheelR + 0.08;
+  let body: [number, number][], cabin: [number, number][], roof: [number, number][];
+  const low = sill(h, y0, wx, R, kind === "bus" || kind === "van" ? 0 : 0.12, kind === "bus" || kind === "van" ? 0 : 0.05);
   if (kind === "van") {
-    body = [[-h, y0], [h, y0], [h, 1.05], [h - 0.35, b], [h - 1.0, b + 0.2], [h - 1.25, b + 0.25], [-h, b + 0.25]];
+    body = [...low, [h, 1.05], [h - 0.35, b], [h - 1.0, b + 0.2], [h - 1.25, b + 0.25], [-h, b + 0.25]];
     cabin = [[h - 1.3, b + 0.2], [h - 0.95, b + 0.2], [h - 1.3, 2.05], [h - 1.9, 2.05]];
     roof = [[-h, b + 0.2], [h - 1.9, b + 0.2], [h - 1.9, r], [-h, r]];
   } else if (kind === "bus") {
-    body = [[-h, y0], [h, y0], [h, b], [-h, b]];
+    body = [...low, [h, b], [-h, b]];
     cabin = [[-h + 0.1, b], [h - 0.05, b], [h - 0.05, r - 0.35], [-h + 0.1, r - 0.35]];
     roof = [[-h, r - 0.38], [h, r - 0.38], [h - 0.15, r], [-h + 0.1, r]];
   } else {
     const hood = kind === "sports" ? 1.5 : kind === "suv" ? 1.25 : 1.35;
     const trunk = kind === "suv" ? 0.25 : kind === "sports" ? 0.85 : 0.95;
-    body = [[-h, y0 + 0.05], [-h + 0.15, y0], [h - 0.2, y0], [h, y0 + 0.12], [h, b - 0.18], [h - 0.25, b - 0.05], [h - hood, b + 0.02], [-h + trunk, b + 0.02], [-h, b - 0.05]];
+    body = [...low, [h, b - 0.18], [h - 0.25, b - 0.05], [h - hood, b + 0.02], [-h + trunk, b + 0.02], [-h, b - 0.05]];
     const ws = h - hood, rw = -h + trunk;
     const rf = kind === "suv" ? 0.25 : 0.45, rb = kind === "suv" ? 0.05 : 0.5;
     cabin = [[rw - 0.05, b], [ws + 0.05, b], [ws - (r - b) * 1.25 + rf * 0.3, r - 0.06], [rw + (r - b) * (kind === "suv" ? 0.15 : 0.9) + rb * 0.2, r - 0.06]];
     roof = [[cabin[3][0] - 0.02, r - 0.09], [cabin[2][0] + 0.02, r - 0.09], [cabin[2][0] - 0.05, r], [cabin[3][0] + 0.05, r]];
   }
-  const g = {
-    body: extrude(body, W, 0.08),
-    cabin: extrude(cabin, W - 0.16, 0.05),
-    roof: extrude(roof, W - 0.12, 0.04),
-  };
-  geoCache.set(kind, g);
-  return g;
+  const boxy = kind === "bus" || kind === "van";
+  const plan = (x: number) => 1 - (boxy ? 0.03 : 0.1) * sm(h - (boxy ? 0.25 : 0.7), h, Math.abs(x)) ** 1.6;
+  const bodyG = shapeBody(extrude(body, W, 0.08), h, W, (x, y) =>
+    plan(x) * (1 - (boxy ? 0.01 : 0.045) * sm(b - 0.3, b + 0.05, y)) * (1 - 0.04 * sm(0.5, 0.3, y)));
+  const tumble = boxy ? 0.04 : 0.2;
+  const glassG = shapeBody(extrude(cabin, W - 0.16, 0.05), h, W, (x, y) => (1 - tumble * sm(b, r, y)) * plan(x));
+  const roofG = shapeBody(extrude(roof, W - 0.12, 0.04), h, W, (x) => (1 - tumble * 0.95) * plan(x));
+  const paint = mergeGeometries([strip(bodyG.toNonIndexed()), strip(roofG.toNonIndexed())])!;
+
+  // details, coloured per vertex: black trim, chrome, plates, wheel-well liners
+  const D: THREE.BufferGeometry[] = [];
+  const B = (w: number, hh: number, l: number, x: number, y: number, z: number, c: number) => D.push(vcol(new THREE.BoxGeometry(l, hh, w).translate(x, y, z), c));
+  const BLACK = 0x0d0e10, CHROME = 0x9a9ea3, PLATE = 0xe8e6dc, DARK = 0x050505;
+  // bumpers
+  B(W * 0.94, 0.22, 0.16, h - 0.02, 0.42, 0, kind === "police" || kind === "taxi" ? BLACK : 0x1a1b1d);
+  B(W * 0.94, 0.22, 0.16, -h + 0.02, 0.42, 0, 0x1a1b1d);
+  // wheel wells: dark liners so the arches read as holes, not see-through
+  for (const cx of [-wx, wx]) B(W - 0.5, R * 0.95, R * 2, cx, y0 + R * 0.5, 0, DARK);
+  // side skirts between the arches
+  for (const sd of [-1, 1]) B(0.05, 0.1, s.wb - R * 2 - 0.1, 0, y0 + 0.05, sd * (W / 2 - 0.02), BLACK);
+  if (!boxy) {
+    // grille + chrome surround
+    B(W * 0.5, 0.2, 0.05, h + 0.005, b - 0.33, 0, BLACK);
+    B(W * 0.52, 0.025, 0.06, h + 0.01, b - 0.22, 0, CHROME);
+    // door seams + handles
+    const doorX = kind === "sports" ? [0.25] : [0.55, -0.45];
+    for (const sd of [-1, 1]) {
+      for (const dx of doorX) B(0.012, b - 0.42, 0.012, dx, (b + 0.42) / 2, sd * (W / 2 - 0.005), BLACK);
+      for (const dx of doorX) B(0.02, 0.03, 0.14, dx - 0.25, b - 0.12, sd * (W / 2 - 0.01), CHROME);
+      // mirrors
+      const mx = h - (kind === "sports" ? 1.5 : kind === "suv" ? 1.25 : 1.35) - 0.05;
+      B(0.18, 0.1, 0.12, mx, b + 0.12, sd * (W / 2 + 0.06), BLACK);
+      // belt-line chrome under the windows
+      B(0.012, 0.02, s.L * 0.36, -0.15, b + 0.015, sd * (W / 2 - 0.1), CHROME);
+    }
+  }
+  // plates
+  B(0.32, 0.11, 0.02, h + 0.07, 0.52, 0, PLATE);
+  B(0.32, 0.11, 0.02, -h - 0.07, 0.62, 0, PLATE);
+  const detail = mergeGeometries(D.map(strip))!;
+
+  // lamps: rounded clusters
+  const ly = kind === "bus" ? 0.8 : b - 0.28;
+  const HL: THREE.BufferGeometry[] = [], TL: THREE.BufferGeometry[] = [];
+  for (const zz of [-1, 1]) {
+    HL.push(strip(new THREE.CapsuleGeometry(0.075, 0.26, 3, 8).rotateX(Math.PI / 2).scale(0.6, 1, 1).translate(h - 0.02, ly, zz * (W / 2 - 0.3)).toNonIndexed()));
+    TL.push(strip(new THREE.BoxGeometry(0.06, 0.12, boxy ? 0.3 : 0.46).translate(-h - 0.005, ly + 0.05, zz * (W / 2 - 0.3)).toNonIndexed()));
+  }
+  const head = mergeGeometries(HL)!, tail = mergeGeometries(TL)!;
+
+  // tire with a rounded sidewall (lathe), and a five-spoke rim
+  const tr = s.wheelR, tw = 0.25;
+  const prof: THREE.Vector2[] = [];
+  for (let k = 0; k <= 8; k++) { const a = -Math.PI / 2 + (k / 8) * Math.PI; prof.push(new THREE.Vector2(tr * 0.66 + Math.cos(a) * 0.035 + (tr * 0.34 - 0.035) * (Math.cos(a) > 0 ? 1 : 1), Math.sin(a) * tw / 2)); }
+  const tirePts = [new THREE.Vector2(tr * 0.62, -tw / 2), ...prof.map((v) => new THREE.Vector2(Math.min(tr, v.x), v.y)), new THREE.Vector2(tr * 0.62, tw / 2)];
+  const tire = new THREE.LatheGeometry(tirePts, 22).rotateX(Math.PI / 2);
+  const RP: THREE.BufferGeometry[] = [strip(new THREE.CylinderGeometry(tr * 0.64, tr * 0.64, 0.04, 20).rotateX(Math.PI / 2).translate(0, 0, tw / 2 - 0.05).toNonIndexed())];
+  RP.push(strip(new THREE.CylinderGeometry(tr * 0.16, tr * 0.16, 0.06, 10).rotateX(Math.PI / 2).translate(0, 0, tw / 2 - 0.02).toNonIndexed()));
+  const g2 = { paint, glass: strip(glassG.toNonIndexed()), detail, head, tail, tire: strip(tire.toNonIndexed()), rim: mergeGeometries(RP)! };
+  geoCache.set(kind, g2);
+  return g2;
 }
 
 let taxiTex: THREE.CanvasTexture | null = null;
@@ -149,15 +241,13 @@ export class Vehicle {
       this.body.add(mesh);
       return mesh;
     };
-    add(g.body, pm);
-    add(g.cabin, glassMat);
-    add(g.roof, pm);
-    // bumpers / skirts
+    add(g.paint, pm);
+    add(g.glass, glassMat);
+    add(g.detail, detailMat, false);
     const h = s.L / 2;
-    add(new THREE.BoxGeometry(0.18, 0.22, s.W * 0.96).translate(h - 0.02, 0.42, 0), trimMat, false);
-    add(new THREE.BoxGeometry(0.18, 0.22, s.W * 0.96).translate(-h + 0.02, 0.42, 0), trimMat, false);
     if (kind === "police") {
       add(new THREE.BoxGeometry(s.L * 0.82, 0.12, s.W + 0.005).translate(0, s.belt - 0.28, 0), paint(0x173a8a), false);
+      add(new THREE.BoxGeometry(s.L * 0.5, 0.05, s.W + 0.006).translate(0, s.belt - 0.12, 0), paint(0x2a8fd8), false);
       const lb = new THREE.Group();
       const red = new THREE.MeshBasicMaterial({ color: 0xff0000 }), blue = new THREE.MeshBasicMaterial({ color: 0x0033ff });
       this.bar = [red, blue];
@@ -170,10 +260,10 @@ export class Vehicle {
     }
     if (kind === "taxi") {
       this.signMat = new THREE.MeshBasicMaterial({ map: taxiSign(), color: 0x777777 });
-      const sm = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.3, 0.85), [trimMat, trimMat, trimMat, trimMat, this.signMat, this.signMat]);
-      sm.rotation.y = Math.PI / 2;
-      sm.position.set(-0.25, s.roof + 0.16, 0);
-      this.body.add(sm);
+      const sm2 = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.3, 0.85), [trimMat, trimMat, trimMat, trimMat, this.signMat, this.signMat]);
+      sm2.rotation.y = Math.PI / 2;
+      sm2.position.set(-0.25, s.roof + 0.16, 0);
+      this.body.add(sm2);
       add(new THREE.BoxGeometry(s.L * 0.5, 0.1, s.W + 0.005).translate(0.2, s.belt - 0.3, 0), paint(0x111111), false);
     }
     if (kind === "bus") add(new THREE.BoxGeometry(s.L * 0.98, 0.35, s.W + 0.01).translate(0, s.belt - 0.25, 0), paint(0x1d4fa0), false);
@@ -181,30 +271,23 @@ export class Vehicle {
     // lights
     this.headMat = new THREE.MeshBasicMaterial({ color: 0xfff6e0 });
     this.tailMat = new THREE.MeshBasicMaterial({ color: 0x550000 });
-    const ly = kind === "bus" ? 0.8 : s.belt - 0.28;
-    for (const zz of [-1, 1]) {
-      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.14, 0.42), this.headMat);
-      hl.position.set(h + 0.005, ly, zz * (s.W / 2 - 0.32));
-      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.14, 0.4), this.tailMat);
-      tl.position.set(-h - 0.005, ly + 0.05, zz * (s.W / 2 - 0.3));
-      this.body.add(hl, tl);
-    }
+    this.body.add(new THREE.Mesh(g.head, this.headMat), new THREE.Mesh(g.tail, this.tailMat));
     // wheels
-    const tg = new THREE.CylinderGeometry(s.wheelR, s.wheelR, 0.26, 18).rotateX(Math.PI / 2);
-    const rg = new THREE.CylinderGeometry(s.wheelR * 0.62, s.wheelR * 0.62, 0.27, 10).rotateX(Math.PI / 2);
     const wx = s.wb / 2;
     for (const [px, pz] of [[wx, 1], [wx, -1], [-wx, 1], [-wx, -1]]) {
       const w = new THREE.Group();
       const spin = new THREE.Group();
-      const t = new THREE.Mesh(tg, tireMat);
+      const t = new THREE.Mesh(g.tire, tireMat);
       t.castShadow = true;
-      const r = new THREE.Mesh(rg, rimMat);
+      const r = new THREE.Mesh(g.rim, rimMat);
+      if (pz < 0) r.rotation.y = Math.PI; // rim faces outward on both sides
       spin.add(t, r);
       w.add(spin);
-      w.position.set(px, s.wheelR, pz * (s.W / 2 - 0.16));
+      w.position.set(px, s.wheelR, pz * (s.W / 2 - 0.15));
       this.wheels.push(w);
       this.group.add(w);
     }
+    void h;
     this.group.add(this.body);
   }
 

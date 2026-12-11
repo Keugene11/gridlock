@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { World } from "./data";
 import { U } from "./city";
+import { TEX } from "./tex";
 
 const NOISE = /* glsl */ `
 float gh(vec2 p){ p = fract(p*vec2(123.34,456.21)); p += dot(p,p+45.32); return fract(p.x*p.y); }
@@ -61,6 +62,25 @@ export function buildGround(w: World, scene: THREE.Scene) {
     float st = 0.8 + 0.3*fbm(p*0.15);
     diffuseColor.rgb = vec3(0.34,0.335,0.325) * slab * seam * st;
   `);
+  {
+    const prev = landMat.onBeforeCompile;
+    landMat.onBeforeCompile = (s, r) => {
+      prev.call(landMat, s, r);
+      s.uniforms.tConcD = { value: TEX.concD }; s.uniforms.tConcN = { value: TEX.concN }; s.uniforms.tConcR = { value: TEX.concR }; s.uniforms.uWet = U.uWet;
+      s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\nuniform sampler2D tConcD; uniform sampler2D tConcN; uniform sampler2D tConcR; uniform float uWet; float gPud = 0.0;")
+        .replace("#include <roughnessmap_fragment>", `
+          vec2 cuv = vWP.xz * 0.45;
+          diffuseColor.rgb *= 0.55 + 1.0 * dot(texture2D(tConcD, cuv).rgb, vec3(0.333));
+          gPud = smoothstep(0.58, 0.7, fbm(vWP.xz * 0.11 + 9.0)) * uWet;
+          diffuseColor.rgb *= 1.0 - 0.42 * uWet;
+          float roughnessFactor = mix(0.7 + 0.3 * texture2D(tConcR, cuv).g, mix(0.45, 0.1, gPud / max(uWet, 1e-3)), uWet);`)
+        .replace("#include <normal_fragment_maps>", `{
+          vec3 tn = texture2D(tConcN, vWP.xz * 0.45).xyz * 2.0 - 1.0; float k = 1.0 - gPud * 0.95;
+          vec3 nW = normalize(vec3(tn.x * k, 1.0, -tn.y * k));
+          normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);
+        }`);
+    };
+  }
   const land = polyMesh(w.land, 0, landMat);
   group.add(land);
 
@@ -166,14 +186,17 @@ function buildRoads(w: World) {
   g.setIndex(idx);
   void ix;
   g.computeBoundingSphere();
-  const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
+  const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, envMapIntensity: 0.65, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
   mat.onBeforeCompile = (s) => {
     s.uniforms.uNight = U.uNight;
+    s.uniforms.uWet = U.uWet;
+    s.uniforms.tAsphD = { value: TEX.asphD }; s.uniforms.tAsphN = { value: TEX.asphN }; s.uniforms.tAsphR = { value: TEX.asphR };
     s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nattribute vec2 aUV; attribute vec4 aR; attribute vec4 aC; varying vec2 vR; varying vec4 vA; varying vec4 vC; varying vec3 vWP;")
       .replace("#include <begin_vertex>", "#include <begin_vertex>\nvR = aUV; vA = aR; vC = aC;")
       .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvWP = (modelMatrix*vec4(transformed,1.0)).xyz;");
     s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec2 vR; varying vec4 vA; varying vec4 vC; varying vec3 vWP; uniform float uNight;\n" + NOISE + `
-      float gRough = 0.9; vec3 gEmit = vec3(0.0);
+      float gRough = 0.9; vec3 gEmit = vec3(0.0); float gPud = 0.0;
+      uniform sampler2D tAsphD; uniform sampler2D tAsphN; uniform sampler2D tAsphR; uniform float uWet;
       float line(float x, float c, float hw, float fw){ return smoothstep(c-hw-fw, c-hw+fw, x) - smoothstep(c+hw-fw, c+hw+fw, x); }
     `)
       .replace("#include <map_fragment>", `
@@ -183,6 +206,8 @@ function buildRoads(w: World) {
         vec2 p = vWP.xz;
         float n = fbm(p*0.35), n2 = fbm(p*0.05+3.0);
         vec3 asph = vec3(0.085,0.087,0.09) * (0.8 + 0.4*n) * (0.85 + 0.3*n2);
+        vec2 tuv = p * 0.22;
+        asph *= 0.4 + 1.35 * dot(texture2D(tAsphD, tuv).rgb, vec3(0.333));
         // patches + manholes
         asph *= 1.0 - 0.18*smoothstep(0.62, 0.66, fbm(p*0.08+11.0));
         float mh = length(fract(p/23.0+0.37)*23.0 - 11.5);
@@ -229,9 +254,21 @@ function buildRoads(w: World) {
         float dv = v - side*(W*0.5 - 1.6);
         float pool = exp(-(du*du)/45.0 - (dv*dv)/20.0);
         gEmit = vec3(1.0,0.72,0.42) * pool * 0.1 * uNight;
+        // rain: darker, glossier asphalt, standing water in the dips and gutters mirrors the lights
+        gRough *= 0.75 + 0.5 * texture2D(tAsphR, tuv).g;
+        float pud = clamp(smoothstep(0.5, 0.62, fbm(p * 0.07 + 5.0)) + gut * 0.9, 0.0, 1.0);
+        gPud = pud * uWet;
+        diffuseColor.rgb *= 1.0 - 0.38 * uWet;
+        gRough = mix(gRough, mix(0.42, 0.07, pud), uWet);
+        gEmit *= 1.0 + uWet * (1.0 + 2.5 * pud);
       }`)
       .replace("#include <roughnessmap_fragment>", "float roughnessFactor = gRough;")
-      .replace("#include <emissivemap_fragment>", "totalEmissiveRadiance = gEmit;");
+      .replace("#include <emissivemap_fragment>", "totalEmissiveRadiance = gEmit;")
+      .replace("#include <normal_fragment_maps>", `{
+        vec3 tn = texture2D(tAsphN, vWP.xz * 0.22).xyz * 2.0 - 1.0; float k = (1.0 - gPud * 0.97) * 1.1;
+        vec3 nW = normalize(vec3(tn.x * k, 1.0, -tn.y * k));
+        normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);
+      }`);
   };
   const mesh = new THREE.Mesh(g, mat);
   mesh.receiveShadow = true;

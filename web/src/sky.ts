@@ -13,6 +13,7 @@ export class Atmosphere {
   hemi = new THREE.HemisphereLight(0xbcd2ff, 0x3a3530, 0.6);
   fog = new THREE.FogExp2(0x9aa6b4, 0.00032);
   hours = 15.35;
+  rain = 0;
   night = 0;
   dusk = 0;
   sunDir = new THREE.Vector3();
@@ -84,8 +85,8 @@ export class Atmosphere {
       lightDir.set(-0.35, 0.6, 0.45).normalize();
       this.sun.color.set(0x8ea6d8);
     }
-    this.sun.intensity = Math.max(0.0, smooth(-2, 10, elDeg)) * (2.6 - this.dusk * 0.9) + this.night * 0.18;
-    this.hemi.intensity = 0.6 - day * 0.1 - this.dusk * 0.1;
+    this.sun.intensity = Math.max(0.0, smooth(-2, 10, elDeg)) * (2.6 - this.dusk * 0.9) + this.night * 0.09;
+    this.hemi.intensity = 0.6 - day * 0.1 - this.dusk * 0.1 + this.night * 0.7;
     this.hemi.color.set(0xbcd2ff).lerp(new THREE.Color(0xffc99a), this.dusk * 0.6).lerp(new THREE.Color(0x4a5470), this.night);
     this.hemi.groundColor.set(0x3a3530).lerp(new THREE.Color(0x8a5a32), this.night * 0.8);
 
@@ -114,7 +115,19 @@ export class Atmosphere {
       this.envRT?.dispose();
       this.envRT = rt;
     }
-    this.renderer.toneMappingExposure = 0.55 + this.night * 0.35 + this.dusk * 0.1;
+    this.renderer.toneMappingExposure = 0.55 + this.night * 0.5 + this.dusk * 0.1;
     (this.scene as any).environmentIntensity = 0.3 + day * 0.9;
+    // overcast + rain: kill the direct sun, grey everything down, thicken the air
+    const r = this.rain;
+    if (r > 0.001) {
+      this.sun.intensity *= 1 - 0.8 * r;
+      this.hemi.color.lerp(new THREE.Color(0x9aa3ad).multiplyScalar(1 - this.night * 0.7), r * 0.8);
+      this.hemi.intensity *= 1 + r * 0.25;
+      this.fog.color.lerp(new THREE.Color(0x7d858e).multiplyScalar(1 - this.night * 0.82), r * 0.85);
+      this.fog.density += r * 0.0011;
+      u.turbidity.value += r * 9; u.rayleigh.value *= 1 - r * 0.6; u.mieCoefficient.value += r * 0.02;
+      (this.scene as any).environmentIntensity *= 1 - r * 0.35;
+      this.renderer.toneMappingExposure *= 1 - r * 0.08;
+    }
   }
 }

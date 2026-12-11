@@ -93,3 +93,6 @@ kbd { display: inline-block; font: 700 12px Inter; padding: 2px 7px; border-radi
 #mute.on, .seg button.on { background: #ffd23f; color: #111; border-color: #ffd23f; }
 .seg { display: flex; gap: 6px; grid-column: span 2; }
 .controls { grid-template-columns: repeat(4, 1fr) !important; max-width: 760px !important; }
+#overlay.paused h1 { font-size: 56px; }
+#overlay.paused .tag, #overlay.paused .fine { display: none; }
+#overlay.paused .controls { margin: 16px auto 0; }

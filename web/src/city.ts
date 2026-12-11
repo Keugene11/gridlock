@@ -1,8 +1,9 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Building } from "./data";
+import { TEX, COTANGENT } from "./tex";
 
-export const U = { uNight: { value: 0 }, uTime: { value: 0 } };
+export const U = { uNight: { value: 0 }, uTime: { value: 0 }, uWet: { value: 0 } };
 
 const hash = (n: number) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
 
@@ -23,7 +24,9 @@ varying vec2 vW; varying vec4 vB;
 float h21(vec2 p){ p = fract(p*vec2(123.34,456.21)); p += dot(p,p+45.32); return fract(p.x*p.y); }
 float boxAA(float x, float a, float b, float fw){ fw = max(fw, 1e-4); return smoothstep(a-fw,a+fw,x) - smoothstep(b-fw,b+fw,x); }
 float gRough = 0.9; float gMetal = 0.0; vec3 gEmit = vec3(0.0);
-`;
+uniform sampler2D tBrickD; uniform sampler2D tBrickN; uniform sampler2D tWallD; uniform sampler2D tWallN; uniform float uWet;
+vec2 gTexUV = vec2(0.0); float gBrick = 0.0; float gWinMask = 0.0; float gLod = 0.0;
+` + COTANGENT;
 
 const FACADE = /* glsl */ `
 {
@@ -76,6 +79,13 @@ const FACADE = /* glsl */ `
   float bv = mix(0.92 + 0.16*h21(floor(w*vec2(4.0,13.0)) + seed), 1.0, clamp(fw2.x*6.0, 0.0, 1.0));
   vec3 wallC = wall * grime * flVar * bv;
   wallC *= 1.0 - top*0.25;
+  // real masonry / concrete detail up close
+  float isBrick = step(2.5, style) * step(style, 3.5);
+  vec2 tw = w / mix(3.2, 1.5, isBrick);
+  float tl = isBrick > 0.5 ? dot(texture2D(tBrickD, tw).rgb, vec3(0.333)) : dot(texture2D(tWallD, tw).rgb, vec3(0.333));
+  wallC *= mix(1.0, 0.5 + 1.15*tl, 1.0 - lod*0.8);
+  wallC *= 1.0 - 0.28*uWet*(1.0 - top);
+  gTexUV = tw; gBrick = isBrick; gLod = lod;
   float hw = h21(vec2(ci, fi) + seed*113.0);
   float thr = mix(0.995, 0.62 - 0.1*step(style,0.5), uNight);
   float lit = step(thr, hw);
@@ -86,6 +96,8 @@ const FACADE = /* glsl */ `
   diffuseColor.rgb = mix(wallC, glass, wsum);
   gRough = mix(0.9, mix(0.08, 0.35, lod), wsum);
   gMetal = mix(0.0, 0.8, wsum);
+  gWinMask = wsum;
+  gRough = mix(gRough, gRough*0.6, uWet*(1.0-wsum));
   vec3 emitWin = mix(litC*lit, vec3(1.0,0.82,0.6)*0.9*(1.0-thr), lod);
   gEmit = (emitWin * win * 0.8 + sfEmit * 0.5) * smoothstep(0.05, 0.9, uNight);
 }
@@ -96,6 +108,9 @@ export function facadeMaterial() {
   m.onBeforeCompile = (s) => {
     s.uniforms.uNight = U.uNight;
     s.uniforms.uTime = U.uTime;
+    s.uniforms.uWet = U.uWet;
+    s.uniforms.tBrickD = { value: TEX.brickD }; s.uniforms.tBrickN = { value: TEX.brickN };
+    s.uniforms.tWallD = { value: TEX.wallD }; s.uniforms.tWallN = { value: TEX.wallN };
     s.vertexShader = s.vertexShader
       .replace("#include <common>", "#include <common>\nattribute vec2 aUV; attribute vec4 aB; varying vec2 vW; varying vec4 vB;")
       .replace("#include <begin_vertex>", "#include <begin_vertex>\nvW = aUV; vB = aB;");
@@ -104,7 +119,12 @@ export function facadeMaterial() {
       .replace("#include <map_fragment>", FACADE)
       .replace("#include <roughnessmap_fragment>", "float roughnessFactor = gRough;")
       .replace("#include <metalnessmap_fragment>", "float metalnessFactor = gMetal;")
-      .replace("#include <emissivemap_fragment>", "totalEmissiveRadiance = gEmit;");
+      .replace("#include <emissivemap_fragment>", "totalEmissiveRadiance = gEmit;")
+      .replace("#include <normal_fragment_maps>", `{
+        vec3 tn = (gBrick > 0.5 ? texture2D(tBrickN, gTexUV) : texture2D(tWallN, gTexUV)).xyz * 2.0 - 1.0;
+        tn.xy *= (1.0 - gWinMask) * (1.0 - gLod) * 1.2;
+        normal = normalize(cotFrame(normal, -vViewPosition, gTexUV) * tn);
+      }`);
   };
   return m;
 }

@@ -21,6 +21,7 @@ import { Humans, type Ped, type Pose } from "./peds";
 import { MapArt, drawRadar, type Blip } from "./minimap";
 import { Audio } from "./audio";
 import { Particles } from "./fx";
+import { Rain } from "./weather";
 import { People } from "./people";
 import { Combat, WEAPONS, ORDER, makeGun, PICKUP_COLORS, type WKind } from "./combat";
 
@@ -76,6 +77,29 @@ async function boot() {
   humans.people = people;
   people.makeGun = makeGun;
   const combat = new Combat(scene, fx, audio, col, traffic, humans, people, net);
+  const rain = new Rain(scene);
+  // real light from the street lamps nearest the camera (the road shader fakes the rest)
+  const lampLights: THREE.PointLight[] = [];
+  for (let i = 0; i < (quality === "high" ? 8 : quality === "medium" ? 4 : 0); i++) {
+    const l = new THREE.PointLight(0xffc48a, 0, 26, 1.5); scene.add(l); lampLights.push(l);
+  }
+  let lampT = 0;
+  function updateLamps(dt: number) {
+    const on = THREE.MathUtils.smoothstep(atmo.night, 0.15, 0.6) + rain.amount * 0.4 * (1 - atmo.night);
+    if ((lampT -= dt) <= 0 && lampLights.length) {
+      lampT = 0.25;
+      const L = props.lamps, cx = camera.position.x, cz = camera.position.z;
+      const best: { d: number; i: number }[] = [];
+      for (let i = 0; i < L.length; i += 2) {
+        const d = (L[i] - cx) ** 2 + (L[i + 1] - cz) ** 2;
+        if (d > 90 * 90) continue;
+        best.push({ d, i });
+      }
+      best.sort((a, b) => a.d - b.d);
+      lampLights.forEach((l, k) => { const b = best[k]; if (b) l.position.set(L[b.i], 7.6, L[b.i + 1]); l.userData.ok = !!b; });
+    }
+    for (const l of lampLights) l.intensity = l.userData.ok ? Math.min(1, on) * 90 : 0;
+  }
 
   // ---------- post-processing ----------
   let composer: EffectComposer;
@@ -217,6 +241,7 @@ async function boot() {
     firing = false; aiming = false;
     syncSettings();
     $("overlay").hidden = !paused;
+    $("overlay").classList.toggle("paused", paused);
     if (paused) { $("loading").hidden = true; ($("play") as HTMLButtonElement).textContent = "Resume"; }
   });
 
@@ -940,6 +965,16 @@ async function boot() {
     if (mapOpen) drawBig();
   }
 
+  // ---------- weather ----------
+  function updateWeather(dt: number) {
+    const h = atmo.hours;
+    const want = weatherMode === "rain" ? 1 : weatherMode === "clear" ? 0 : (h >= 17 && h < 21.5) || (h >= 2 && h < 4.5) ? 0.85 : 0;
+    rain.update(dt, camera.position, want, simT, 0.35 + (1 - atmo.night) * 0.65);
+    atmo.rain = rain.amount;
+    U.uWet.value = rain.wet;
+    rainAmt = rain.amount;
+  }
+
   // ---------- main loop ----------
   setLoad(1, "Ready.");
   $("loading").hidden = true;
@@ -1017,6 +1052,8 @@ async function boot() {
       if (hornT > 0) hornT -= dt;
       atmo.update(dt, new THREE.Vector3(px, 0, pz));
       U.uNight.value = atmo.night;
+      updateWeather(dt);
+      updateLamps(dt);
       bloom.strength = 0.16 + atmo.night * 0.3;
       updateCamera(dt);
       props.update(camera.position, simT, atmo.night, net);
@@ -1039,6 +1076,8 @@ async function boot() {
       camera.lookAt(ts.x, 20, ts.z);
       atmo.update(0, new THREE.Vector3(ts.x, 0, ts.z));
       U.uNight.value = atmo.night;
+      updateWeather(dt);
+      updateLamps(dt);
       if (bloom) bloom.strength = 0.16 + atmo.night * 0.3;
       props.update(camera.position, simT, atmo.night, net);
       traffic.update(dt, simT, [], () => {});
@@ -1050,7 +1089,7 @@ async function boot() {
     composer.render();
   }
   requestAnimationFrame(loop);
-  (window as any).__g = { scene, camera, renderer, traffic, humans, P, me, atmo, net, col, world, combat, people, give, inv, setHours: (h: number) => (atmo.hours = h), crime, get stars() { return stars; } };
+  (window as any).__g = { scene, camera, renderer, traffic, humans, P, me, atmo, net, col, world, combat, people, give, inv, rain, setWeather: (m: any) => { weatherMode = m; }, setHours: (h: number) => (atmo.hours = h), crime, get stars() { return stars; } };
 }
 
 const LINES = [
