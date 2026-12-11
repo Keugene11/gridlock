@@ -19,6 +19,9 @@ const glassMat = new THREE.MeshPhysicalMaterial({ color: 0x0b0f13, metalness: 0.
 const tireMat = new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.85 });
 const rimMat = new THREE.MeshStandardMaterial({ color: 0xb8bcc0, roughness: 0.25, metalness: 1 });
 const trimMat = new THREE.MeshStandardMaterial({ color: 0x18191b, roughness: 0.55, metalness: 0.2 });
+const burnt = new THREE.MeshStandardMaterial({ color: 0x141210, roughness: 0.95, metalness: 0.25 });
+const burntGlass = new THREE.MeshStandardMaterial({ color: 0x050505, roughness: 0.6 });
+const burntTire = new THREE.MeshStandardMaterial({ color: 0x0a0a0a, roughness: 1 });
 const paintCache = new Map<number, THREE.MeshPhysicalMaterial>();
 export function paint(hex: number) {
   let m = paintCache.get(hex);
@@ -111,6 +114,23 @@ export class Vehicle {
   rx = 0; rz = 0; rh = 0; // rendered (smoothed) pose for rail cars
   alive = true;
   smoke = 0;
+  fire = 0;
+  wrecked = false;
+
+  /** Burnt-out shell after an explosion. */
+  wreck() {
+    this.wrecked = true;
+    this.damage = Math.max(this.damage, 200);
+    this.driver = "none"; this.physics = true; this.throttle = 0; this.brake = 1;
+    if (this.ai) this.ai.siren = false;
+    this.body.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      m.material = m.material === glassMat ? burntGlass : burnt;
+    });
+    this.wheels.forEach((w) => w.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) m.material = burntTire; }));
+    this.body.position.y = -0.12;
+  }
 
   constructor(kind: Kind, color?: number) {
     this.kind = kind;
@@ -274,6 +294,7 @@ export class Vehicle {
       w.rotation.y = i < 2 ? -this.steer * 0.55 : 0;
       (w.children[0] as THREE.Object3D).rotation.z = this.wheelSpin;
     });
+    if (this.wrecked) return;
     const lit = night > 0.3 || this.driver === "player";
     this.headMat.color.setScalar(lit ? 1 + night * 6 : 0.9);
     const braking = this.brake > 0 || (this.throttle < 0 && this.fwd > 0.5);

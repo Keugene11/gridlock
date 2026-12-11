@@ -19,7 +19,13 @@
       <div id="money">$0</div>
       <div id="stars"></div>
       <div id="health"><i></i></div>
+      <div id="armor"><i></i></div>
     </div>
+    <div id="weapon"><div id="wname"></div><div id="wammo"></div></div>
+    <div id="cross"><i></i><i></i><i></i><i></i></div>
+    <div id="hitm"></div>
+    <div id="hurt"></div>
+    <div id="vol"></div>
     <div id="mission"></div>
     <div id="toast"></div>
     <div id="bottomleft">
@@ -44,21 +50,35 @@
         </div>
         <button id="play">Click to play</button>
       </div>
+      <div id="settings">
+        <div class="srow"><span>Master volume</span><input type="range" min="0" max="1" step="0.01" data-mix="master"><button id="mute" type="button">Mute</button></div>
+        <div class="srow"><span>Engine &amp; tires</span><input type="range" min="0" max="1" step="0.01" data-mix="engine"></div>
+        <div class="srow"><span>Guns</span><input type="range" min="0" max="1" step="0.01" data-mix="weapons"></div>
+        <div class="srow"><span>Sirens</span><input type="range" min="0" max="1" step="0.01" data-mix="sirens"></div>
+        <div class="srow"><span>Crashes &amp; effects</span><input type="range" min="0" max="1" step="0.01" data-mix="sfx"></div>
+        <div class="srow"><span>City &amp; rain</span><input type="range" min="0" max="1" step="0.01" data-mix="ambience"></div>
+        <div class="srow"><span>Mouse sensitivity</span><input type="range" min="0.3" max="2.5" step="0.05" id="sens"></div>
+        <div class="srow"><span>Weather</span><span class="seg" id="wx"><button data-w="auto">Auto</button><button data-w="clear">Clear</button><button data-w="rain">Rain</button></span></div>
+      </div>
       <div class="controls">
         <div><kbd>W A S D</kbd> drive / walk</div>
         <div><kbd>Mouse</kbd> look</div>
         <div><kbd>F</kbd> steal / exit car</div>
+        <div><kbd>Left click</kbd> shoot / punch</div>
+        <div><kbd>Right click</kbd> aim</div>
+        <div><kbd>1-5</kbd> / <kbd>Wheel</kbd> weapon</div>
+        <div><kbd>R</kbd> reload / reset car</div>
         <div><kbd>Space</kbd> handbrake / jump</div>
         <div><kbd>Shift</kbd> sprint</div>
-        <div><kbd>Click</kbd> punch</div>
         <div><kbd>H</kbd> horn</div>
         <div><kbd>M</kbd> map</div>
-        <div><kbd>T</kbd> skip an hour</div>
-        <div><kbd>R</kbd> reset car</div>
         <div><kbd>V</kbd> camera</div>
+        <div><kbd>T</kbd> skip an hour</div>
         <div><kbd>N</kbd> mute</div>
+        <div><kbd>-</kbd> <kbd>=</kbd> volume</div>
+        <div><kbd>Esc</kbd> pause &amp; settings</div>
       </div>
-      <p class="fine">Steal a yellow cab to pick up fares. Hit people or cops and NYPD comes after you — lose them to clear your stars.<br/>Data: NYC DoITT building footprints, DOT street centerline (CSCL), 2015 Street Tree Census, NYC Parks. Not affiliated with any game studio.</p>
+      <p class="fine">Steal a yellow cab to pick up fares, or grab the guns lying around and start trouble. Two stars and up, the police get out and shoot back. Lose them to clear your stars.<br/>Data: NYC DoITT building footprints, DOT street centerline (CSCL), 2015 Street Tree Census, NYC Parks. Not affiliated with any game studio.</p>
     </div>
   </div>
   <div id="big" hidden></div>

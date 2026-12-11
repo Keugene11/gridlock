@@ -1,17 +1,20 @@
 import * as THREE from "three";
 import type { RoadNet } from "./roads";
 import type { Collider } from "./collide";
+import { randomLook, type People } from "./people";
 
 export type Pose = {
   x: number; y: number; z: number; heading: number;
   phase: number; amp: number; fall: number; // fall: 0 standing .. 1 lying flat
   scale: number; shirt: THREE.Color; pants: THREE.Color; skin: THREE.Color; hair: THREE.Color; punch?: number;
+  look?: number; spd?: number; gun?: string; aiming?: boolean; aimYaw?: number; aimPitch?: number;
 };
 
 export type Ped = Pose & {
   e: number; dir: 1 | -1; p: number; side: number; off: number; v: number;
-  state: "walk" | "flee" | "down" | "dead"; t: number; vx: number; vz: number; vy: number; spin: number;
+  state: "walk" | "flee" | "down" | "dead" | "cop"; t: number; vx: number; vz: number; vy: number; spin: number;
   rx: number; rz: number; id: number; wait: number;
+  hp?: number; cop?: boolean; fireT?: number;
 };
 
 const SHIRTS = [0x1c1c1e, 0x2b2f3a, 0x4a4f57, 0x6b2a2a, 0x2e4a6b, 0x7c6a55, 0xb8b2a6, 0x3d5a3a, 0x8c1c2c, 0x223344, 0x5a4636, 0xd9d4c7, 0x111111, 0x6d7f8f];
@@ -54,7 +57,7 @@ export class Humans {
   }
 
   newPose(): Pose {
-    return { x: 0, y: 0, z: 0, heading: 0, phase: Math.random() * 6, amp: 0, fall: 0, scale: 0.92 + Math.random() * 0.16, shirt: pick(SHIRTS), pants: pick(PANTS), skin: pick(SKIN), hair: pick(HAIR) };
+    return { x: 0, y: 0, z: 0, heading: 0, phase: Math.random() * 6, amp: 0, fall: 0, scale: 0.94 + Math.random() * 0.1, look: randomLook(), spd: 0, shirt: pick(SHIRTS), pants: pick(PANTS), skin: pick(SKIN), hair: pick(HAIR) };
   }
 
   sidewalkPos(pd: Ped) {
@@ -88,6 +91,28 @@ export class Humans {
     }
   }
 
+  /** A ped standing at an arbitrary spot (not on the sidewalk graph yet). */
+  spawnAt(x: number, z: number): Ped {
+    const pd = Object.assign(this.newPose(), {
+      e: 0, dir: 1 as 1 | -1, p: 0, side: 1, off: 1.5, v: 1.3, state: "flee" as Ped["state"], t: 0, vx: 0, vz: 0, vy: 0, spin: 0,
+      rx: x, rz: z, id: this.nextId++, wait: 0,
+    }) as Ped;
+    pd.x = x; pd.z = z;
+    this.peds.push(pd);
+    return pd;
+  }
+
+  scares: { x: number; z: number; t: number }[] = [];
+  /** Gunfire / explosions: everyone nearby runs from (x, z). */
+  scare(x: number, z: number, r: number) {
+    this.scares.push({ x, z, t: 6 });
+    if (this.scares.length > 8) this.scares.shift();
+    for (const p of this.peds) {
+      if (p.state !== "walk" && p.state !== "flee") continue;
+      if ((p.x - x) ** 2 + (p.z - z) ** 2 < r * r) { p.state = "flee"; p.t = Math.min(p.t, 0); }
+    }
+  }
+
   knock(p: Ped, vx: number, vz: number, hard: boolean) {
     p.state = "down";
     p.t = 0;
@@ -99,8 +124,11 @@ export class Humans {
 
   update(dt: number, threats: { x: number; z: number; vx: number; vz: number }[]) {
     const o = { x: 0, z: 0, nx: 0, nz: 0, hit: false };
+    for (const sc of this.scares) sc.t -= dt;
+    this.scares = this.scares.filter((s) => s.t > 0);
     for (const p of [...this.peds]) {
       p.t += dt;
+      if (p.state === "cop") continue;
       if (p.state === "down") {
         p.x += p.vx * dt; p.z += p.vz * dt; p.y += p.vy * dt; p.vy -= 9.8 * dt;
         p.heading += p.spin * dt;
@@ -130,6 +158,10 @@ export class Humans {
           const dx = p.x - th.x, dz = p.z - th.z, d = Math.hypot(dx, dz) || 1;
           if (d < 25) { ax += dx / d / d; az += dz / d / d; }
         }
+        for (const th of this.scares) {
+          const dx = p.x - th.x, dz = p.z - th.z, d = Math.hypot(dx, dz) || 1;
+          if (d < 60) { ax += dx / d / d * 4; az += dz / d / d * 4; }
+        }
         const L = Math.hypot(ax, az);
         if (L > 0) p.heading = Math.atan2(az, ax);
         const sp = 4.2;
@@ -137,8 +169,8 @@ export class Humans {
         p.z += Math.sin(p.heading) * sp * dt;
         this.col.circle(p.x, p.z, 0.3, o);
         if (o.hit) { p.x = o.x; p.z = o.z; p.heading += 0.8; }
-        p.amp = 1; p.phase += dt * 11;
-        if (p.t > 4) {
+        p.amp = 1; p.phase += dt * 11; p.spd = sp;
+        if (p.t > (this.scares.length ? 7 : 4)) {
           // rejoin the sidewalk network
           const h = this.net.nearest(p.x, p.z, 40, (e) => !e.hw);
           if (h) {
@@ -153,7 +185,7 @@ export class Humans {
         continue;
       }
       // walking the sidewalk graph
-      if (p.wait > 0) { p.wait -= dt; p.amp *= 0.9; }
+      if (p.wait > 0) { p.wait -= dt; p.amp *= 0.9; p.spd = 0; }
       else {
         p.p += p.v * dt;
         const e = this.net.edges[p.e];
@@ -174,17 +206,27 @@ export class Humans {
         if (mx * mx + mz * mz > 1e-5) p.heading += angd(p.heading, Math.atan2(mz, mx)) * Math.min(1, dt * 6);
         p.x = p.rx; p.z = p.rz;
         p.amp = Math.min(1, Math.hypot(mx, mz) / dt / 1.4);
+        p.spd = Math.hypot(mx, mz) / Math.max(dt, 1e-3);
         p.phase += dt * 6.2 * p.v / 1.35;
       }
     }
   }
 
   /** Write instance matrices for peds + extra poses (the player). */
-  render(cam: THREE.Vector3) {
+  people: People | null = null;
+  skinRange = 55;
+  render(cam: THREE.Vector3, dt = 0) {
     let i = 0;
     const all: Pose[] = [...this.extra];
     for (const p of this.peds) if ((p.x - cam.x) ** 2 + (p.z - cam.z) ** 2 < 170 * 170) all.push(p);
+    const d2 = (p: Pose) => (p.x - cam.x) ** 2 + (p.z - cam.z) ** 2;
+    if (this.people?.ready) {
+      const near = all.filter((p) => this.extra.includes(p) || d2(p) < this.skinRange * this.skinRange)
+        .sort((a, b) => (this.extra.includes(a) ? -1 : this.extra.includes(b) ? 1 : d2(a) - d2(b)));
+      this.people.sync(near, dt);
+    }
     for (const p of all) {
+      if (this.people?.has(p)) continue;
       if (i >= MAX + 4) break;
       this.pose(i++, p);
     }
